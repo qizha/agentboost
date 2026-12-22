@@ -7,8 +7,8 @@
 ## 写之前，可以快速看一眼环境
 
 ```sh
-python3 -VV; readlink -f "$(command -v python3)"
-command -v rg fd jq zstd xz 2>/dev/null
+python3 -VV; python3 -c 'import sys; print(sys.executable)'
+command -v rg fd jq zstd xz 2>/dev/null || true
 ```
 
 ```python
@@ -18,20 +18,26 @@ for m in ("orjson", "msgspec", "zstandard", "lz4", "numpy", "python_calamine", "
 ```
 
 - 用任务实际使用的解释器即可。
+- `command -v` 对别名只会打印 `alias ...`，别名不会传给子进程；脚本/子进程里调用工具时用绝对路径或确认 `PATH`。
+- 上面命令已加 `|| true`；自己写时注意任一工具缺失会返回非 0，`set -e` 下要处理。
 - 镜像里没有的快库/工具，可以按需安装；装不上或没必要，就用现有替代方案。
 - 镜像里不一定有现成脚本；没有就自己写，有也可以参考。
 
 ## 顺手可以采用的写法
 
-- **限定范围**：只扫需要的目录/后缀；`rg --files`/索引/`os.scandir` 通常比 `find /` 快。
+- **限定范围**：只扫需要的目录/后缀；限定目录后 `rg --files`/`os.scandir` 通常比全盘 `find /` 快。
+- **注意文件集合**：`rg --files` 默认跳过隐藏文件并遵守 `.gitignore`，需要完整集合时用 `rg --files --hidden --no-ignore` 或 `find <dir>`；`locate` 依赖索引，可能过期漏新文件。
+- `os.scandir` 是单层列举，递归用 `os.walk`（内部用 scandir）。
 - **能批量就批量**：工具支持多文件参数时，一次传多个，少起几次进程。
 - **大文件流式**：逐行/分块读，通常比整文件读进内存更稳。
-- **重复解析可缓存**：键含路径+大小+mtime+inode+参数+版本；只读输入、原子写、可失效。
+- **重复解析可缓存**：键以路径+大小+mtime 为主（inode 会复用，只作辅助），加参数+解析器/库版本；只读输入、原子写、可失效。
 - **并发按沙箱规格**：I/O 用线程、CPU 用进程；可以先看 cgroup/affinity，再决定 worker 数，
-  合理并发即可，不必刻意压低。
-- **子进程**：列表参数、设超时、`start_new_session=True`，超时清理进程组。
-- **表格只取需要**：只读需要的列/工作表；大表用 `openpyxl(read_only=True)` 逐行，
-  中小表可用 calamine。
+  合理并发即可，不必刻意压低。注意 cgroup 内存上限，避免并行大批量触发 OOM；
+  numpy/orjson 等释放 GIL 的 CPU 任务用线程也有效。
+- **子进程**：列表参数、设超时；需要连带清理孙进程时用 `Popen` + `start_new_session=True`，
+  超时后 `os.killpg(os.getpgid(p.pid), SIGKILL)`；`subprocess.run(timeout=)` 只杀直接子进程。
+- **表格只取需要**：只读需要的列/工作表；内存优先用 `openpyxl(read_only=True)` 逐行（省内存、较慢），
+  速度优先用 `python_calamine`（快，但整表进内存）；超大表分块/流式处理。
 - **优先已有快库**：orjson/zstandard/calamine 等存在就用；换库时保持输出/类型/异常一致。
 - **保持语义**：输出格式、返回码、异常路径、文件集合不要因为换写法而改变。
 - **安全不让步**：不建议为性能关闭校验、日志、TLS 或安全缓解。
@@ -46,11 +52,12 @@ for m in ("orjson", "msgspec", "zstandard", "lz4", "numpy", "python_calamine", "
 ## 这些情况可以按最简单的方式做
 
 输入很小、启动成本占主导、严格顺序依赖、安全相关哈希/校验、不可信输入、
-内存受限、一次性命令。做对比做快重要。
+内存受限、一次性命令。做对，比做快更重要。
 
 ## 缺能力怎么办
 
 - 没有快库/快工具：用现有替代方案即可，不必卡住，也不要求在结果里专门报告性能。
 - 只有慢速路径：正常用；如果原因会影响结果或范围，再简单说明。
 - 优化尽量可回退：缓存/并发/新库能关掉，关掉后同一输入结果一致。
+
 
